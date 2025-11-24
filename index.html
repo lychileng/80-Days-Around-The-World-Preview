@@ -1,0 +1,844 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <!-- iOS 核心优化：禁止缩放，适配刘海屏 (viewport-fit=cover) -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    
+    <!-- PWA 设置：让它像 App 一样运行 -->
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="80天环游">
+    
+    <!-- App 图标 (使用 CDN 链接，添加到主屏幕时会显示) -->
+    <link rel="apple-touch-icon" href="https://cdn.jsdelivr.net/gh/twitter/twemoji@latest/assets/72x72/1f30d.png">
+    
+    <title>80天环游地球 iOS</title>
+    
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; /* 优先使用 iOS 系统字体 */
+            background-color: #1a1a2e;
+            color: #fff;
+            
+            /* iOS 高度修复 */
+            height: 100vh;
+            height: 100dvh; 
+            
+            display: flex;
+            
+            /* 禁止 iOS 橡皮筋效果和文本长按选中 */
+            overscroll-behavior: none;
+            -webkit-user-select: none;
+            user-select: none;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        /* Layout: Left (3D) and Right (UI) */
+        #canvas-wrapper {
+            flex: 7;
+            position: relative;
+            background: radial-gradient(circle at center, #16213e 0%, #0f3460 100%);
+            overflow: hidden;
+            border-right: 4px solid #e94560;
+        }
+
+        #sidebar {
+            flex: 3;
+            background: #1a1a2e;
+            /* 适配 iOS 刘海屏和底部横条 */
+            padding: max(30px, env(safe-area-inset-top)) max(30px, env(safe-area-inset-right)) max(30px, env(safe-area-inset-bottom)) max(30px, env(safe-area-inset-left));
+            box-sizing: border-box;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            box-shadow: -5px 0 20px rgba(0,0,0,0.5);
+            z-index: 20;
+            overflow-y: auto;
+            -webkit-overflow-scrolling: touch; /* iOS 惯性滚动 */
+        }
+
+        #canvas-container {
+            width: 100%;
+            height: 100%;
+            display: block;
+            outline: none;
+        }
+
+        /* Sidebar Content Styling */
+        h1 {
+            color: #ffd700;
+            font-size: 24px;
+            margin-bottom: 5px;
+            text-transform: uppercase;
+            letter-spacing: 2px;
+            border-bottom: 2px solid #e94560;
+            padding-bottom: 10px;
+        }
+
+        .chapter-badge {
+            display: inline-block;
+            background: #e94560;
+            color: white;
+            padding: 4px 10px;
+            border-radius: 4px;
+            font-size: 12px;
+            font-weight: bold;
+            margin-bottom: 15px;
+        }
+
+        .location-header {
+            font-size: 28px;
+            color: #4db8ff;
+            margin: 10px 0;
+            font-weight: 800;
+        }
+
+        .transport-icon {
+            font-size: 40px;
+            margin: 10px 0;
+            text-align: center;
+            animation: bounce 2s infinite;
+        }
+
+        @keyframes bounce {
+            0%, 100% { transform: translateY(0); }
+            50% { transform: translateY(-10px); }
+        }
+
+        .story-wrapper {
+            background: rgba(255, 255, 255, 0.05);
+            border-radius: 8px;
+            border-left: 3px solid #ffd700;
+            margin-bottom: 25px;
+            padding: 15px;
+        }
+
+        .story-text {
+            font-size: 15px;
+            line-height: 1.6;
+            color: #dcdcdc;
+            margin: 0;
+            /* 允许文本区域内部滚动 */
+            max-height: 25vh; 
+            overflow-y: auto;
+        }
+
+        /* Audio Button Styling */
+        .audio-btn {
+            background: transparent;
+            border: 1px solid #4db8ff;
+            color: #4db8ff;
+            padding: 8px 15px;
+            border-radius: 20px;
+            font-size: 14px;
+            cursor: pointer;
+            margin-top: 15px;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            transition: all 0.3s;
+            width: fit-content;
+        }
+
+        .audio-btn.playing {
+            background: #4db8ff;
+            color: #1a1a2e;
+            border-color: #4db8ff;
+        }
+
+        /* Navigation Button */
+        .nav-btn {
+            background: #ffd700;
+            border: none;
+            color: #1a1a2e;
+            padding: 15px 20px;
+            border-radius: 50px;
+            font-size: 16px;
+            font-weight: 900;
+            cursor: pointer;
+            box-shadow: 0 4px 0 #b39700;
+            transition: transform 0.1s, box-shadow 0.1s;
+            width: 100%;
+            margin-top: auto;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 10px;
+            /* 增加点击区域 */
+            min-height: 50px;
+        }
+
+        .nav-btn:active {
+            transform: translateY(2px);
+            box-shadow: 0 0 0 #b39700;
+        }
+
+        .nav-btn:disabled {
+            background: #555;
+            color: #888;
+            box-shadow: none;
+            cursor: not-allowed;
+            transform: none;
+        }
+
+        /* Progress Bar */
+        .progress-container {
+            position: absolute;
+            bottom: max(30px, env(safe-area-inset-bottom)); /* 避开底部横条 */
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 10;
+            width: 80%;
+            max-width: 600px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            pointer-events: none;
+        }
+
+        .progress-line {
+            position: absolute;
+            top: 50%;
+            left: 0;
+            width: 100%;
+            height: 4px;
+            background: rgba(255, 255, 255, 0.2);
+            z-index: -1;
+            transform: translateY(-50%);
+            border-radius: 2px;
+        }
+
+        .progress-dot {
+            width: 14px;
+            height: 14px;
+            background: rgba(255, 255, 255, 0.3);
+            border: 2px solid rgba(255,255,255,0.1);
+            border-radius: 50%;
+            transition: all 0.3s ease;
+            position: relative;
+            pointer-events: auto;
+            cursor: pointer;
+        }
+
+        .progress-dot.active {
+            background: #ffd700;
+            border-color: #ff9900;
+            box-shadow: 0 0 15px #ffd700;
+            transform: scale(1.4);
+        }
+
+        .progress-dot.visited {
+            background: #e94560;
+            border-color: #e94560;
+        }
+        
+        /* 只有在PC端才显示Tooltip，手机端触摸不显示以防遮挡 */
+        @media (hover: hover) {
+            .progress-dot::after {
+                content: attr(data-title);
+                position: absolute;
+                bottom: 20px;
+                left: 50%;
+                transform: translateX(-50%);
+                background: rgba(0,0,0,0.8);
+                padding: 4px 8px;
+                border-radius: 4px;
+                font-size: 10px;
+                white-space: nowrap;
+                opacity: 0;
+                transition: opacity 0.3s;
+                pointer-events: none;
+            }
+            .progress-dot:hover::after { opacity: 1; }
+        }
+
+        #loading {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: #1a1a2e;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 999;
+            color: #ffd700;
+            font-size: 24px;
+            transition: opacity 0.5s;
+        }
+
+        /* Mobile Vertical Layout */
+        @media (max-width: 800px) {
+            body { flex-direction: column; }
+            #canvas-wrapper { 
+                flex: 1; 
+                height: 50dvh; /* 动态高度 */
+                border-right: none; 
+                border-bottom: 4px solid #e94560; 
+            }
+            #sidebar { 
+                flex: 1; 
+                /* 移动端减小 Padding */
+                padding: 20px max(20px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left)); 
+            }
+            .location-header { font-size: 24px; margin: 5px 0;}
+            .transport-icon { display: none; }
+            .progress-container { width: 90%; bottom: 15px; }
+            .story-text { font-size: 14px; max-height: 35vh; }
+            h1 { font-size: 20px; }
+        }
+    </style>
+    <!-- Import Three.js -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tween.js/18.6.4/tween.umd.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+</head>
+<body>
+
+    <div id="loading">
+        <div style="font-size: 40px; margin-bottom: 10px;">🌍</div>
+        <div>加载中...</div>
+    </div>
+
+    <!-- Left/Top: 3D Scene -->
+    <div id="canvas-wrapper">
+        <div id="canvas-container"></div>
+        <div class="progress-container" id="progress-dots">
+            <div class="progress-line"></div>
+        </div>
+    </div>
+
+    <!-- Right/Bottom: Story & Controls -->
+    <div id="sidebar">
+        <div>
+            <h1>80天环游地球</h1>
+            <div class="chapter-badge" id="trip-day">第 0 天</div>
+            
+            <div class="transport-icon" id="transport-display">🚩</div>
+            
+            <h2 class="location-header" id="city-name">伦敦</h2>
+            
+            <div class="story-wrapper">
+                <p class="story-text" id="story-text"></p>
+                <button class="audio-btn" id="audio-btn" onclick="toggleSpeech()">
+                    <span>🔊 朗读</span>
+                </button>
+            </div>
+        </div>
+
+        <button id="next-btn" class="nav-btn" onclick="startTravel()">
+            <span>出发前往下一站</span>
+        </button>
+    </div>
+
+    <script>
+        // --- Data ---
+        const stops = [
+            {
+                name: "伦敦",
+                lat: 51.5074, lon: -0.1278,
+                day: "第 0 天",
+                desc: "1872年10月2日，精密得像时钟一样的英国绅士菲利亚·福格，在改良俱乐部与牌友豪赌2万英镑。他宣称能在80天内环游地球一周。福格即刻带着新雇的法国仆人路路通出发，他们必须在12月21日晚上8点45分前回到这里，分秒不能差。",
+                transport: "🚂", 
+                transportName: "火车与轮船",
+                nextName: "苏伊士"
+            },
+            {
+                name: "苏伊士",
+                lat: 29.9668, lon: 32.5498,
+                day: "第 7 天",
+                desc: "穿越欧洲抵达埃及苏伊士运河。此时，英国银行发生惊天窃案，警探费克斯认定福格就是大盗。费克斯在苏伊士码头盯上了福格，但因拘票未到，只能眼睁睁看着他们登上开往印度的蒙古号，决定一路跟踪。",
+                transport: "🚢", 
+                transportName: "蒙古号轮船",
+                nextName: "孟买"
+            },
+            {
+                name: "孟买",
+                lat: 19.0760, lon: 72.8777,
+                day: "第 20 天",
+                desc: "抵达印度孟买。路路通出于好奇，没脱鞋就闯入了玛拉巴山的印度教神庙，引起骚乱并被祭司追打。这为后来的行程埋下了法律隐患。更令人震惊的是，传说中贯通印度的铁路在丛林中居然断了一截，乘客被迫下车自行穿越。",
+                transport: "🐘", 
+                transportName: "大象 '奇奥尼'",
+                nextName: "加尔各答"
+            },
+            {
+                name: "加尔各答",
+                lat: 22.5726, lon: 88.3639,
+                day: "第 23 天",
+                desc: "福格以两千英镑买下一头大象，穿越丛林赶路。途中他们偶遇这片土地上的野蛮习俗——一位年轻寡妇艾娥达夫人即将被迫殉葬。福格主仆二人挺身而出，利用夜色制造“死人复活”的假象，惊险地救出了艾娥达夫人，并带她逃往加尔各答。",
+                transport: "🚢", 
+                transportName: "朗贡号轮船",
+                nextName: "香港"
+            },
+            {
+                name: "香港",
+                lat: 22.3193, lon: 114.1694,
+                day: "第 42 天",
+                desc: "警探费克斯为了留住福格，在香港的烟馆里将路路通灌醉并喂食鸦片，导致仆人未能通知主人船期变更。福格错过了去横滨的邮轮，但他没有绝望。他以重金雇佣了“唐卡德尔号”这艘抗风浪的小引航船，决心在台风季节的大海上追赶前往上海的邮轮。",
+                transport: "⛵", 
+                transportName: "唐卡德尔号",
+                nextName: "上海"
+            },
+            {
+                name: "上海",
+                lat: 31.2304, lon: 121.4737,
+                day: "第 46 天",
+                desc: "小船在海上遭遇风暴，福格亲自掌舵，险象环生。终于在上海吴淞口看见了正要离港的“格兰特将军号”邮轮。他们孤注一掷地发射求救信号弹，奇迹般地截停了这艘巨轮，成功登船前往日本，哪怕只差了几分钟。",
+                transport: "🚢", 
+                transportName: "格兰特将军号",
+                nextName: "横滨"
+            },
+            {
+                name: "横滨",
+                lat: 35.4437, lon: 139.6380,
+                day: "第 56 天",
+                desc: "抵达日本后，福格四处寻找失散的路路通。原来路路通为了糊口，加入了一个马戏团表演“长鼻子天狗”。在演出高潮时，路路通认出了台下的主人，激动地导致人梯坍塌。主仆重逢，带着艾娥达夫人踏上横跨太平洋的漫长航程。",
+                transport: "🚢", 
+                transportName: "太平洋航线",
+                nextName: "旧金山"
+            },
+            {
+                name: "旧金山",
+                lat: 37.7749, lon: -122.4194,
+                day: "第 68 天",
+                desc: "踏上美国领土，他们立刻卷入了一场混乱的街头选举集会，福格险些受伤。随后他们登上了横贯美洲大陆的火车。旅途中危机四伏，不仅要跨越摇摇欲坠的危桥，还遭遇了印第安苏族人的武装袭击，路路通为了救人不幸被俘。",
+                transport: "🚂", 
+                transportName: "太平洋铁路",
+                nextName: "纽约" 
+            },
+            {
+                name: "纽约",
+                lat: 40.7128, lon: -74.0060,
+                day: "第 78 天",
+                desc: "福格救回路路通后，却因此错过了从纽约开往利物浦的轮船。在绝望中，福格租下了一艘商船“亨丽埃塔号”。当煤炭耗尽时，福格买下了整艘船，下令拆掉甲板和木制舱室作为燃料，在大西洋上燃起熊熊大火，全速冲向英国。",
+                transport: "🚢🔥", 
+                transportName: "亨丽埃塔号",
+                nextName: "伦敦"
+            },
+            {
+                name: "伦敦",
+                lat: 51.5074, lon: -0.1278,
+                day: "第 80 天",
+                desc: "经历了费克斯的最后一次逮捕误会后，福格以为自己迟到了5分钟，输掉了赌注。然而，路路通在去教堂安排婚礼时惊讶地发现，因为他们一路向东迎着太阳航行，不知不觉中赢得了整整24小时！福格在最后一秒推开俱乐部大门，赢得了赌局，也赢得了爱情。",
+                transport: "🏁",
+                transportName: "完结",
+                nextName: "重新开始"
+            }
+        ];
+
+        let currentIndex = 0;
+        let scene, camera, renderer, controls, earth, markerGroup;
+        let routeCurves = []; 
+        let transportSprite = null; 
+        let isTraveling = false;
+        let activeTween = null;
+
+        // --- TTS Speech Synthesis ---
+        const synth = window.speechSynthesis;
+        let isSpeaking = false;
+
+        function toggleSpeech() {
+            if (synth.speaking) {
+                synth.cancel();
+                isSpeaking = false;
+                updateAudioButtonState();
+            } else {
+                speakText(stops[currentIndex].desc);
+            }
+        }
+
+        function speakText(text) {
+            synth.cancel(); // Stop previous
+
+            const utterance = new SpeechSynthesisUtterance(text);
+            utterance.lang = 'zh-CN';
+            utterance.rate = 1.0; 
+
+            // iOS Specific Voice Selection Logic
+            const voices = synth.getVoices();
+            let targetVoice = null;
+
+            // 1. Try to find iOS specific Chinese voices (often named "Ting-Ting", "Yu-shu", etc.)
+            // iOS voices usually don't have "Online" but provide high quality system voices
+            targetVoice = voices.find(v => v.lang === 'zh-CN' && (v.name.includes('Ting') || v.name.includes('Yu-shu')));
+            
+            // 2. Fallback for Edge/Chrome Online voices
+            if (!targetVoice) {
+                targetVoice = voices.find(v => v.name.includes('Online') && v.lang.includes('zh-CN'));
+            }
+            
+            // 3. Generic Fallback
+            if (!targetVoice) {
+                targetVoice = voices.find(v => v.lang.includes('zh-CN'));
+            }
+
+            if (targetVoice) {
+                utterance.voice = targetVoice;
+            }
+
+            utterance.onstart = () => { isSpeaking = true; updateAudioButtonState(); };
+            utterance.onend = () => { isSpeaking = false; updateAudioButtonState(); };
+            utterance.onerror = () => { isSpeaking = false; updateAudioButtonState(); };
+
+            synth.speak(utterance);
+        }
+
+        function updateAudioButtonState() {
+            const btn = document.getElementById('audio-btn');
+            if (isSpeaking) {
+                btn.innerHTML = '<span>⏹ 停止</span>';
+                btn.classList.add('playing');
+            } else {
+                btn.innerHTML = '<span>🔊 朗读</span>';
+                btn.classList.remove('playing');
+            }
+        }
+        
+        // Handle voice loading async
+        if (speechSynthesis.onvoiceschanged !== undefined) {
+            speechSynthesis.onvoiceschanged = () => { /* Voices loaded */ };
+        }
+
+        // --- Three.js Init ---
+        function init() {
+            const container = document.getElementById('canvas-container');
+            const width = container.clientWidth;
+            const height = container.clientHeight;
+
+            scene = new THREE.Scene();
+            
+            // Camera
+            camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 1000);
+            camera.position.set(0, 0, 16);
+
+            // Renderer
+            renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+            renderer.setSize(width, height);
+            
+            // ** iOS Optimization **: Cap pixel ratio at 2 to prevent overheating/lag on Retina (3x) screens
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            
+            renderer.outputEncoding = THREE.sRGBEncoding;
+            container.appendChild(renderer.domElement);
+
+            // Controls
+            controls = new THREE.OrbitControls(camera, renderer.domElement);
+            controls.enableDamping = true;
+            controls.dampingFactor = 0.05;
+            controls.enablePan = false;
+            controls.minDistance = 6;
+            controls.maxDistance = 25;
+            controls.autoRotate = true;
+            controls.autoRotateSpeed = 0.5;
+            // iOS Touch Optimization for controls
+            controls.rotateSpeed = 0.5; 
+            controls.touchDampingFactor = 0.1;
+
+            // Lights
+            const ambientLight = new THREE.AmbientLight(0xffffff, 0.6); 
+            scene.add(ambientLight);
+            
+            const sunLight = new THREE.DirectionalLight(0xffffff, 1.2);
+            sunLight.position.set(20, 10, 20);
+            scene.add(sunLight);
+            
+            const backLight = new THREE.PointLight(0x4455ff, 1);
+            backLight.position.set(-20, 10, -20);
+            scene.add(backLight);
+
+            createCartoonEarth();
+            createStars();
+            
+            markerGroup = new THREE.Group();
+            earth.add(markerGroup);
+            
+            createRouteAndMarkers();
+            createProgressDots();
+
+            // Finish Loading
+            setTimeout(() => {
+                const loader = document.getElementById('loading');
+                loader.style.opacity = 0;
+                setTimeout(() => loader.remove(), 500);
+                focusOnCity(0, false);
+            }, 800);
+
+            window.addEventListener('resize', onWindowResize, false);
+            animate();
+        }
+
+        function createCartoonEarth() {
+            const format = ( renderer.capabilities.isWebGL2 ) ? THREE.RedFormat : THREE.AlphaFormat;
+            const colors = new Uint8Array( [ 0, 128, 255 ] ); 
+            const gradientMap = new THREE.DataTexture( colors, 3, 1, format );
+            gradientMap.minFilter = THREE.NearestFilter;
+            gradientMap.magFilter = THREE.NearestFilter;
+            gradientMap.needsUpdate = true;
+
+            const earthGeo = new THREE.SphereGeometry(5, 64, 64);
+            const textureLoader = new THREE.TextureLoader();
+            const map = textureLoader.load('https://unpkg.com/three-globe/example/img/earth-blue-marble.jpg');
+            
+            const earthMat = new THREE.MeshToonMaterial({
+                color: 0xffffff,
+                map: map,
+                gradientMap: gradientMap,
+                shininess: 0,
+            });
+
+            earth = new THREE.Mesh(earthGeo, earthMat);
+            scene.add(earth);
+
+            const haloGeo = new THREE.SphereGeometry(5.2, 32, 32);
+            const haloMat = new THREE.MeshBasicMaterial({
+                color: 0x4db8ff,
+                transparent: true,
+                opacity: 0.15,
+                side: THREE.BackSide
+            });
+            const halo = new THREE.Mesh(haloGeo, haloMat);
+            scene.add(halo);
+        }
+
+        function createStars() {
+            const geometry = new THREE.BufferGeometry();
+            const vertices = [];
+            for(let i=0; i<800; i++) { // Reduced count slightly for mobile
+                vertices.push(
+                    (Math.random() - 0.5) * 300,
+                    (Math.random() - 0.5) * 300,
+                    (Math.random() - 0.5) * 300
+                );
+            }
+            geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+            const material = new THREE.PointsMaterial({color: 0xffffff, size: 0.3, transparent: true, opacity: 0.8});
+            const stars = new THREE.Points(geometry, material);
+            scene.add(stars);
+        }
+
+        function latLonToVector3(lat, lon, radius) {
+            const phi = (90 - lat) * (Math.PI / 180);
+            const theta = (lon + 180) * (Math.PI / 180);
+            const x = -(radius * Math.sin(phi) * Math.cos(theta));
+            const z = (radius * Math.sin(phi) * Math.sin(theta));
+            const y = (radius * Math.cos(phi));
+            return new THREE.Vector3(x, y, z);
+        }
+
+        function createRouteAndMarkers() {
+            for (let i = 0; i < stops.length; i++) {
+                const stop = stops[i];
+                const pos = latLonToVector3(stop.lat, stop.lon, 5.0);
+
+                // Pin
+                const pinGeo = new THREE.CylinderGeometry(0.05, 0.02, 0.4, 8);
+                pinGeo.translate(0, 0.2, 0);
+                pinGeo.rotateX(Math.PI / 2); 
+                const pinMat = new THREE.MeshBasicMaterial({ color: 0xff0000 });
+                const pin = new THREE.Mesh(pinGeo, pinMat);
+                pin.position.copy(pos);
+                pin.lookAt(0,0,0);
+                markerGroup.add(pin);
+                
+                // Dot
+                const dotGeo = new THREE.SphereGeometry(0.1, 16, 16);
+                const dotMat = new THREE.MeshToonMaterial({ color: 0xffff00 });
+                const dot = new THREE.Mesh(dotGeo, dotMat);
+                dot.position.copy(pos);
+                markerGroup.add(dot);
+
+                // Route Line
+                if (i < stops.length - 1) {
+                    const nextStop = stops[i+1];
+                    const endPos = latLonToVector3(nextStop.lat, nextStop.lon, 5.0);
+                    
+                    const midVec = pos.clone().add(endPos).normalize();
+                    const midPoint = midVec.multiplyScalar(5.8); 
+
+                    const curve = new THREE.CatmullRomCurve3([pos, midPoint, endPos]);
+                    routeCurves.push(curve);
+
+                    const points = curve.getPoints(50);
+                    const lineGeo = new THREE.BufferGeometry().setFromPoints(points);
+                    const lineMat = new THREE.LineBasicMaterial({ 
+                        color: 0xffd700, 
+                        linewidth: 3,
+                        opacity: 0.5,
+                        transparent: true
+                    });
+                    const line = new THREE.Line(lineGeo, lineMat);
+                    markerGroup.add(line);
+                }
+            }
+        }
+
+        function createEmojiTexture(emoji) {
+            const canvas = document.createElement('canvas');
+            canvas.width = 256; 
+            canvas.height = 128;
+            const ctx = canvas.getContext('2d');
+            // Use system fonts for better emoji support on iOS
+            ctx.font = '80px -apple-system, BlinkMacSystemFont, "Segoe UI Emoji", serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(emoji, 128, 64);
+            const tex = new THREE.CanvasTexture(canvas);
+            return tex;
+        }
+
+        function createProgressDots() {
+            const container = document.getElementById('progress-dots');
+            container.innerHTML = '<div class="progress-line"></div>'; 
+            
+            stops.forEach((stop, i) => {
+                const dot = document.createElement('div');
+                dot.className = 'progress-dot' + (i === 0 ? ' active' : '');
+                dot.id = 'dot-' + i;
+                dot.setAttribute('data-title', stop.name);
+                dot.onclick = () => { handleDotClick(i); };
+                // Add touch listener for faster response on mobile
+                dot.ontouchend = (e) => { 
+                    e.preventDefault(); // Prevent double firing
+                    handleDotClick(i); 
+                };
+                container.appendChild(dot);
+            });
+        }
+
+        function handleDotClick(index) {
+            synth.cancel();
+            isSpeaking = false;
+            updateAudioButtonState();
+
+            if (isTraveling) {
+                if (activeTween) activeTween.stop();
+                if (transportSprite) markerGroup.remove(transportSprite);
+                isTraveling = false;
+                document.getElementById('next-btn').disabled = false;
+            }
+
+            currentIndex = index;
+            updateSidebar(currentIndex);
+            focusOnCity(currentIndex, true);
+        }
+
+        function updateSidebar(index) {
+            const stop = stops[index];
+            document.getElementById('city-name').innerText = stop.name;
+            document.getElementById('trip-day').innerText = stop.day;
+            document.getElementById('story-text').innerText = stop.desc;
+            
+            document.querySelectorAll('.progress-dot').forEach((d, i) => {
+                d.className = 'progress-dot';
+                if (i < index) d.classList.add('visited');
+                if (i === index) d.classList.add('active');
+            });
+
+            if (index < stops.length - 1) {
+                document.getElementById('transport-display').innerText = stop.transport;
+                document.getElementById('next-btn').innerHTML = `<span>前往 ${stop.nextName} (${stop.transportName})</span>`;
+                document.getElementById('next-btn').disabled = false;
+            } else {
+                document.getElementById('transport-display').innerText = "🏁";
+                document.getElementById('next-btn').innerText = "重新开始旅程";
+                document.getElementById('next-btn').disabled = false;
+            }
+        }
+
+        function focusOnCity(index, instant = true) {
+            const stop = stops[index];
+            const targetPos = latLonToVector3(stop.lat, stop.lon, 12);
+            controls.autoRotate = false;
+
+            const duration = instant ? 1000 : 1500;
+            
+            new TWEEN.Tween(camera.position)
+                .to({ x: targetPos.x, y: targetPos.y, z: targetPos.z }, duration)
+                .easing(TWEEN.Easing.Cubic.Out)
+                .onUpdate(() => camera.lookAt(0,0,0))
+                .start();
+        }
+
+        function startTravel() {
+            synth.cancel();
+            isSpeaking = false;
+            updateAudioButtonState();
+
+            if (isTraveling) return;
+
+            if (currentIndex >= stops.length - 1) {
+                currentIndex = 0;
+                updateSidebar(0);
+                focusOnCity(0, false);
+                return;
+            }
+
+            const currentStop = stops[currentIndex];
+            const curve = routeCurves[currentIndex];
+            const transportEmoji = currentStop.transport;
+
+            isTraveling = true;
+            document.getElementById('next-btn').disabled = true;
+
+            if (transportSprite) markerGroup.remove(transportSprite);
+            
+            const spriteMap = createEmojiTexture(transportEmoji);
+            const spriteMat = new THREE.SpriteMaterial({ map: spriteMap, depthTest: false, depthWrite: false });
+            transportSprite = new THREE.Sprite(spriteMat);
+            
+            transportSprite.scale.set(1.5, 0.75, 1.0);
+            transportSprite.renderOrder = 999; 
+            markerGroup.add(transportSprite);
+
+            const travelDuration = 3000;
+            const travelObj = { t: 0 };
+
+            activeTween = new TWEEN.Tween(travelObj)
+                .to({ t: 1 }, travelDuration)
+                .easing(TWEEN.Easing.Quadratic.InOut)
+                .onUpdate(() => {
+                    const point = curve.getPoint(travelObj.t);
+                    transportSprite.position.copy(point);
+                    
+                    const camOffset = point.clone().normalize().multiplyScalar(12);
+                    camera.position.lerp(camOffset, 0.1);
+                    camera.lookAt(0,0,0);
+                })
+                .onComplete(() => {
+                    currentIndex++;
+                    updateSidebar(currentIndex);
+                    markerGroup.remove(transportSprite);
+                    isTraveling = false;
+                    focusOnCity(currentIndex, false);
+                    activeTween = null;
+                })
+                .start();
+        }
+
+        window.startTravel = startTravel;
+
+        function onWindowResize() {
+            const container = document.getElementById('canvas-container');
+            const width = container.clientWidth;
+            const height = container.clientHeight;
+            
+            camera.aspect = width / height;
+            camera.updateProjectionMatrix();
+            renderer.setSize(width, height);
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            TWEEN.update();
+            controls.update();
+            renderer.render(scene, camera);
+        }
+
+        init();
+        updateSidebar(0);
+
+    </script>
+</body>
+</html>
